@@ -11,8 +11,8 @@ header('Cache-Control: no-store');
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https:; media-src 'self' http: https:; base-uri 'none'; form-action 'none'">
   <title>Podcast Sync · Listen together</title>
-  <link rel="stylesheet" href="app.css?v=1.1.8">
-  <script src="app.js?v=1.1.8" defer></script>
+  <link rel="stylesheet" href="app.css?v=1.1.10">
+  <script src="app.js?v=1.1.10" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -28,8 +28,8 @@ header('Cache-Control: no-store');
       <button type="button" data-view="activity" class="nav-item"><span aria-hidden="true">◷</span>Playback history</button>
     </nav>
     <div class="sidebar-bottom">
-      <a id="latest-apk" class="app-download" href="../downloads/AntennaPod-Queue-Sync-3.12.3-5.apk" download>
-        <span>Latest Android APK</span><strong>3.12.3-vonqueue.5</strong><span class="app-download-note">AntennaPod Queue Sync · Download</span>
+      <a id="latest-apk" class="app-download" href="../downloads/AntennaPod-Queue-Sync-3.12.3-7.apk" download>
+        <span>Latest Android APK</span><strong>3.12.3-vonqueue.7</strong><span class="app-download-note">AntennaPod Queue Sync · Download</span>
       </a>
       <div class="sidebar-footer">Your server. Your library.<span class="muted">Listen here. Pick up anywhere.</span></div>
     </div>
@@ -86,7 +86,7 @@ header('Cache-Control: no-store');
           <div class="load-more-wrap"><button id="load-more" class="secondary-button" type="button" hidden>Show more</button></div>
         </div>
       </section>
-      <footer class="page-footer">Podcast Sync 1.1.8 <span aria-hidden="true">·</span> Audio streams directly from its publisher</footer>
+      <footer class="page-footer">Podcast Sync 1.1.10 <span aria-hidden="true">·</span> Audio streams directly from its publisher</footer>
     </section>
     <div id="status" class="sr-only" role="status" aria-live="polite"></div>
   </main>

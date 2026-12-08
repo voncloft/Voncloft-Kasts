@@ -291,9 +291,12 @@ final class Server {
                 if ($type==='play') {
                     foreach (['started','position','total'] as $field) {
                         $v=$action[$field]??0;
-                        if (!is_int($v) || $v<0 || $v>2147483647) { throw new HttpError(400,'Invalid playback position.'); }
+                        if (!is_int($v) || $v < -1 || $v>2147483647) { throw new HttpError(400,'Invalid playback position.'); }
                         $a[$field]=$v;
                     }
+                    if ($a['position'] === -1) { continue; }
+                    $a['started']=max(0,$a['started']);
+                    $a['total']=max(0,$a['total']);
                 }
                 $key=hash('sha256',$a['podcast']."\n".$a['episode']."\n".$type);
                 $actions[]=[$key,$epoch,json_encode($a,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)];
@@ -382,7 +385,7 @@ final class Server {
             if ($method!=='GET') { throw new HttpError(405,'Method not allowed.'); }
             require_once __DIR__.'/PodcastLibrary.php';
             try { $transport=PodcastLibrary::transport(); } catch (HttpError $e) { $transport='unavailable'; }
-            self::output(['service'=>'Von Podcast Sync','version'=>'1.1.8','api'=>'gpodder-2','queue_protocol'=>'vonqueue-v1','web_player'=>true,'presence_protocol'=>'vonpresence-v1',
+            self::output(['service'=>'Von Podcast Sync','version'=>'1.1.10','api'=>'gpodder-2','queue_protocol'=>'vonqueue-v1','web_player'=>true,'presence_protocol'=>'vonpresence-v1',
                 'feed_transport'=>$transport,'feed_parser'=>class_exists('DOMDocument')?'DOM':'unavailable']);
         }
         if ($path==='/api/2/session.json') {

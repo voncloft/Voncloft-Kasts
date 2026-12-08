@@ -24,17 +24,17 @@ The website is called **Podcast Sync**. Open `/dashboard/` on your server and si
 
 | Component | Version |
 | --- | --- |
-| Website and server update | **1.1.8** |
-| AntennaPod Queue Sync | **3.12.3-vonqueue.5** / Android versionCode **3120399** |
+| Website and server update | **1.1.10** |
+| AntennaPod Queue Sync | **3.12.3-vonqueue.7** / Android versionCode **3120401** |
 | Kasts with action-triggered queue sync | **26.08.3, package release 8** |
 
-The features above describe the 1.1.8 update package. Older archives committed to this repository may contain earlier versions; check the website footer or `/health` on your installed server. Updating this README alone does not deploy the application.
+The features above describe the 1.1.10 update package. Older archives committed to this repository may contain earlier versions; check the website footer or `/health` on your installed server. Updating this README alone does not deploy the application.
 
 ## How synchronization works
 
 Use one account on the website, Kasts, and AntennaPod Queue Sync. Distinct device names make the clients easier to identify. Sharing a sync identity is possible, but the Devices page then lists that identity once; playback reports still identify separate players.
 
-Website changes save immediately. **Kasts release 8 and AntennaPod revision 5 sync on actions, with no idle polling**. Adding/removing subscriptions, adding/removing/clearing/reordering/sorting the shared queue, changing played/unplayed state, playing, pausing, seeking and finishing episodes trigger sync. Kasts batches events for about 2 seconds and Android for about 3 seconds. Changes made during a sync get a follow-up, and an acknowledgement preserves later pending edits.
+Website changes save immediately. **Kasts release 8 and AntennaPod revision 7 sync on actions, with no idle polling**. Adding/removing subscriptions, adding/removing/clearing/reordering/sorting the shared queue, changing played/unplayed state, playing, pausing, seeking and finishing episodes trigger sync. Kasts batches events for about 2 seconds and Android for about 3 seconds. Changes made during a sync get a follow-up, and an acknowledgement preserves later pending edits.
 
 Opening/signing into an app and explicit refresh/manual sync also load changes. A device sitting idle makes no periodic sync requests. Periodic RSS feed refreshes do not trigger account sync; routine playback position checkpoints remain local until a playback action sends them. Android revision 5 cancels the old periodic sync job created by revision 4. Pending failed action saves may retry, subject to network/battery restrictions, but successful sync does not schedule more work.
 
@@ -62,13 +62,13 @@ Your website can use HTTP on your LAN. Publishers may still require HTTPS for fe
 
 ## Updating the existing LAMP installation
 
-Use the supplied **`Podcast-Sync-Web-Player-1.1.8.zip`** update package. On the LAMP server, after copying it into `/tmp`:
+Use the supplied **`Podcast-Sync-Web-Player-1.1.10.zip`** update package. On the LAMP server, after copying it into `/tmp`:
 
 ```bash
 (
 set -e
-unzip -o /tmp/Podcast-Sync-Web-Player-1.1.8.zip -d /tmp/podcast-web-player-1.1.8
-bash /tmp/podcast-web-player-1.1.8/install.sh /media/Websites/kasts_server/server
+unzip -o /tmp/Podcast-Sync-Web-Player-1.1.10.zip -d /tmp/podcast-web-player-1.1.10
+bash /tmp/podcast-web-player-1.1.10/install.sh /media/Websites/kasts_server/server
 curl -fsS http://127.0.0.1:87/health
 )
 ```
@@ -77,25 +77,25 @@ Substitute your own installation path and server address when deploying elsewher
 
 The installer verifies checksums and PHP requirements, backs up the previous application files and README, publishes the Android APK, and prints a rollback command. It does not replace the configuration or database and does not require a database migration. The repository README is installed one directory above `server/`.
 
-Open `http://YOUR-SERVER/dashboard/` and use **Ctrl+Shift+R** once. The footer and `/health` should report **1.1.8**. Refreshes restore your session and current page. If upgrading from before 1.1.6, sign in once to renew the session. If PHP-FPM has an opcode cache with timestamp checks disabled, reload PHP-FPM so it reads the updated PHP files.
+Open `http://YOUR-SERVER/dashboard/` and use **Ctrl+Shift+R** once. The footer and `/health` should report **1.1.10**. Refreshes restore your session and current page. If upgrading from before 1.1.6, sign in once to renew the session. If PHP-FPM has an opcode cache with timestamp checks disabled, reload PHP-FPM so it reads the updated PHP files.
 
 ## Android app and public download folder
 
 The sidebar's **Latest Android APK** link points to:
 
 ```text
-/downloads/AntennaPod-Queue-Sync-3.12.3-5.apk
+/downloads/AntennaPod-Queue-Sync-3.12.3-7.apk
 ```
 
 The installer places the file at:
 
 ```text
-server/public/downloads/AntennaPod-Queue-Sync-3.12.3-5.apk
+server/public/downloads/AntennaPod-Queue-Sync-3.12.3-7.apk
 ```
 
 That is an intentionally public static download; only the app package belongs there. Source archives, configuration, backups, and the update ZIP remain outside the web document root.
 
-Open the sidebar link on your phone and install over the existing **AntennaPod Queue Sync** app. Keep the app installed so Android retains its library and settings. Revision 5 uses the same signing certificate as earlier custom revisions. Android Studio is not needed; Android 6.0 or newer is required.
+Open the sidebar link on your phone and install over the existing **AntennaPod Queue Sync** app. Keep the app installed so Android retains its library and settings. Revision 7 uses the same signing certificate as earlier custom revisions. Android Studio is not needed; Android 6.0 or newer is required.
 
 The custom package is `de.danoeh.antennapod.vonqueue`; it is separate from stock AntennaPod. This is a signed custom debug build, not an upstream Play Store release. Future custom updates must retain the same signing key. The update ZIP includes the corresponding AntennaPod source, patch, build instructions, and GPL license.
 
@@ -111,6 +111,20 @@ sudo scratch install kasts -r -n
 
 Release 8 includes the earlier A–Z/Z–A thumbnail-count fix and automatic synchronization on actions. The package source builds successfully; it is not installed by the server installer.
 
+## Android synchronization status
+
+Revision 6 corrects the misleading **Failed 12/31/1969 7 PM** display when the saved attempt timestamp is zero. That date does not mean the phone or server clock is wrong. The screen now distinguishes no recorded attempt, a queued job, a running job, and waiting for a network or unmetered connection. Job observation is local and does not poll the server.
+
+**Synchronize now** replaces a waiting retry job with a fresh immediate request, while respecting the existing network setting and retaining a running sync. **Force full synchronization** resets server cursors when the worker starts, preserving the last actual attempt date and pending changes. It does not reset your library or queue.
+
+If it says **Waiting for an unmetered connection**, check Android's Wi-Fi metered setting and AntennaPod's synchronization data-use preference. VPNs can affect routing or Android's network classification; a LAN server must be reachable from the phone. This release fixes the demonstrated status/retry bugs; the specific cause of an unstarted job on a physical phone still requires checking the new status or device logs.
+
+## Playback upload compatibility
+
+Revision 7 fixes saved playback actions losing their timing fields when the position or duration is zero. This could turn a valid action into `-1` values and repeatedly fail `POST /api/2/episodes/...` with **Invalid playback position**. Server 1.1.10 accepts the legacy `-1` unknown sentinel: a known position is retained, unknown start/duration becomes zero, and a record with an unknown position is acknowledged without overwriting existing progress. Already-lost timing cannot be reconstructed from an unknown record; valid pending actions continue to upload. Other invalid values remain rejected.
+
+Install both the server update and APK revision 7, then tap **Synchronize now** once. Initial refresh waits only for subscribed remote podcasts eligible for refresh, so cached previews and local feeds cannot hold it open. When a retry is queued after failure, the synchronization screen retains the last error, including the HTTP method, endpoint and server explanation when available. Successful sync clears it. No idle polling was added.
+
 ## Connecting the clients
 
 In **Kasts**, choose Settings → Synchronization → gpodder.net → Log In, enable the custom server option, and enter the server's base URL and sync account. Use the base URL, without `/dashboard/` or `/api/2`. The gpodder.net choice also supports a self-hosted compatible server; the Nextcloud option uses a different protocol.
@@ -118,6 +132,26 @@ In **Kasts**, choose Settings → Synchronization → gpodder.net → Log In, en
 In **AntennaPod Queue Sync**, choose the gpodder.net synchronization provider, enter the same custom server base URL, and use the same sync account. Select or create a device identity, then synchronize. Install the modified Kasts/AntennaPod versions for shared queue support and action-triggered playback reports.
 
 ## Changelog
+
+### Website 1.1.10 and AntennaPod 3.12.3-vonqueue.7 — 2026-11-24
+
+- Preserve zero playback positions and unknown durations through Android action storage and upload.
+- Accept legacy unknown timing fields on the server while protecting previously saved progress.
+- Exclude cached previews, archived/local podcasts and disabled feeds from initial-refresh gating.
+- Keep the last concrete synchronization error visible while retry work is queued.
+- Publish APK revision 7 in the sidebar; retain the signing identity and Kasts release 8.
+
+
+
+### Website 1.1.9 and AntennaPod 3.12.3-vonqueue.6 — 2026-11-24
+
+- Fix the bogus 1969 failure shown for a missing sync timestamp.
+- Display queued, running and network-waiting job state without server polling.
+- Let manual synchronization restart waiting/backoff work, preserving running work and pending edits.
+- Defer full-sync cursor reset until work starts and preserve the last actual attempt date.
+- Store success/failure before notifying the screen so it reads the current outcome.
+- Publish APK revision 6 in the website sidebar. Kasts remains release 8; no desktop rebuild is needed for this update.
+
 
 ### Website 1.1.8, AntennaPod 3.12.3-vonqueue.5 and Kasts release 8
 
