@@ -39,3 +39,14 @@ CREATE TABLE IF NOT EXISTS ps_queue_history (
  PRIMARY KEY(user_id, revision),
  FOREIGN KEY(user_id) REFERENCES ps_users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ps_inbox (
+ user_id BIGINT NOT NULL,
+ item_key CHAR(64) CHARACTER SET ascii NOT NULL,
+ revision BIGINT NOT NULL,
+ is_new INTEGER NOT NULL,
+ item_json LONGTEXT NOT NULL,
+ PRIMARY KEY(user_id, item_key),
+ FOREIGN KEY(user_id) REFERENCES ps_users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ps_changes (user_id BIGINT PRIMARY KEY, revision BIGINT NOT NULL, FOREIGN KEY(user_id) REFERENCES ps_users(id) ON DELETE CASCADE) ENGINE=InnoDB;

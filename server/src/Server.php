@@ -13,6 +13,7 @@ final class Server {
     private PDO $db;
     private string $driver;
     private array $config;
+    private bool $changed = false;
     public function __construct(array $config) {
         $this->config = $config;
         $this->db = new PDO($config['dsn'], $config['db_user'] ?? null, $config['db_password'] ?? null, [
@@ -52,10 +53,17 @@ final class Server {
         $q = $this->db->prepare($sql); $q->execute($args); return $q;
     }
     private function transaction(int $uid, callable $callback): mixed {
+        $this->changed = false;
         $this->db->beginTransaction();
         try {
             $this->query('UPDATE ps_users SET queue_revision=queue_revision WHERE id=?', [$uid]);
             $result = $callback();
+            if ($this->changed) {
+                $sql = $this->driver === 'mysql'
+                    ? 'INSERT INTO ps_changes(user_id,revision) VALUES(?,1) ON DUPLICATE KEY UPDATE revision=revision+1'
+                    : 'INSERT INTO ps_changes(user_id,revision) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1';
+                $this->query($sql, [$uid]);
+            }
             $this->db->commit();
             return $result;
         } catch (Throwable $e) { $this->db->rollBack(); throw $e; }
@@ -155,6 +163,8 @@ final class Server {
         if (!is_string($caption) || strlen($caption) > 255 || !in_array($type, ['desktop','laptop','mobile','server','other'], true)) {
             throw new HttpError(400, 'Invalid device description.');
         }
+        if ($old && $old['caption'] === $caption && $old['device_type'] === $type) { return; }
+        $this->changed = true;
         if ($old) { $this->query('UPDATE ps_devices SET caption=?, device_type=? WHERE user_id=? AND device_id=?', [$caption,$type,$uid,$id]); }
         else { $this->query('INSERT INTO ps_devices(user_id,device_id,caption,device_type) VALUES(?,?,?,?)', [$uid,$id,$caption,$type]); }
     }
@@ -213,7 +223,7 @@ final class Server {
         $local = self::normalizeQueue($body['items'] ?? null);
         $revision = $body['base_revision'] ?? null;
         if ($revision !== null && (!is_int($revision) || $revision < 0)) { throw new HttpError(400, 'Invalid queue revision.'); }
-        return $this->transaction($uid, function() use($uid,$device,$local,$revision) {
+        return $this->transaction($uid, function() use($uid,$device,$local,$revision,$body) {
             $this->device($uid,$device);
             $user=$this->query('SELECT queue_revision,queue_json FROM ps_users WHERE id=?',[$uid])->fetch();
             $current=(int)$user['queue_revision'];
@@ -231,11 +241,63 @@ final class Server {
             $json=json_encode($merged,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
             if ($json !== $user['queue_json']) {
                 ++$current;
+                $this->changed = true;
                 $this->query('UPDATE ps_users SET queue_revision=?, queue_json=? WHERE id=?',[$current,$json,$uid]);
                 $this->query('INSERT INTO ps_queue_history(user_id,revision,queue_json,changed_at) VALUES(?,?,?,?)',[$uid,$current,$json,time()]);
             }
-            return ['protocol'=>'vonqueue-v1','revision'=>$current,'items'=>$merged];
+            $result = ['protocol'=>'vonqueue-v1','revision'=>$current,'items'=>$merged];
+            if (array_key_exists('inbox', $body)) { $result['inbox'] = $this->syncInbox($uid, $body['inbox']); }
+            return $result;
         });
+    }
+    private function syncInbox(int $uid, mixed $body): array {
+        if (!is_array($body) || ($body['protocol'] ?? '') !== 'voninbox-v1'
+            || !is_array($body['changes'] ?? null) || !array_is_list($body['changes'])
+            || count($body['changes']) > 50000) { throw new HttpError(400, 'Invalid inbox changes.'); }
+        $base = $body['base_revision'] ?? null;
+        if ($base !== null && (!is_int($base) || $base < 0)) { throw new HttpError(400, 'Invalid inbox revision.'); }
+        $rows = [];
+        $revision = 0;
+        foreach ($this->query('SELECT * FROM ps_inbox WHERE user_id=?', [$uid]) as $row) {
+            $rows[$row['item_key']] = $row;
+            $revision = max($revision, (int)$row['revision']);
+        }
+        if ($base !== null && $base > $revision) { throw new HttpError(409, 'Inbox revision is newer than this server.'); }
+        $seen = [];
+        foreach ($body['changes'] as $change) {
+            if (!is_array($change) || !is_bool($change['new'] ?? null)) { throw new HttpError(400, 'Invalid inbox state.'); }
+            $item = self::normalizeQueue([$change])[0];
+            $key = self::queueKey($item);
+            if (isset($seen[$key])) { throw new HttpError(400, 'Duplicate inbox change.'); }
+            $seen[$key] = true;
+            $old = $rows[$key] ?? null;
+            if (($base === null && ($old !== null || !$change['new']))
+                || ($old !== null && (int)$old['revision'] > $base)) { continue; }
+            if ($old !== null && (bool)$old['is_new'] === $change['new']) { continue; }
+            $json = json_encode($item, JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+            ++$revision;
+            $this->changed = true;
+            if ($old === null) {
+                $this->query('INSERT INTO ps_inbox(user_id,item_key,revision,is_new,item_json) VALUES(?,?,?,?,?)',
+                    [$uid,$key,$revision,(int)$change['new'],$json]);
+            } else {
+                $this->query('UPDATE ps_inbox SET revision=?,is_new=?,item_json=? WHERE user_id=? AND item_key=?',
+                    [$revision,(int)$change['new'],$json,$uid,$key]);
+            }
+            $rows[$key] = ['revision'=>$revision,'is_new'=>(int)$change['new'],'item_json'=>$json];
+        }
+        return $this->inboxState($uid);
+    }
+    private function inboxState(int $uid): array {
+        $items = [];
+        $revision = 0;
+        foreach ($this->query('SELECT revision,is_new,item_json FROM ps_inbox WHERE user_id=?', [$uid]) as $row) {
+            $revision = max($revision, (int)$row['revision']);
+            $item = json_decode($row['item_json'], true, 64, JSON_THROW_ON_ERROR);
+            $item['new'] = (bool)$row['is_new'];
+            $items[] = $item;
+        }
+        return ['protocol'=>'voninbox-v1','revision'=>$revision,'items'=>$items];
     }
     private function subscriptions(int $uid, string $device, string $method): never {
         self::identifier($device);
@@ -248,23 +310,30 @@ final class Server {
                 if (!is_array($list) || !array_is_list($list) || count($list)>50000) { throw new HttpError(400,'Invalid subscriptions.'); }
                 foreach ($list as $url) { $url=self::url($url); $changes[hash('sha256',$url)]=[$url,$active]; }
             }
-            $this->transaction($uid,function() use($uid,$device,$changes) {
+            $received=$this->transaction($uid,function() use($uid,$device,$changes) {
+                $received=time();
                 $this->device($uid,$device);
                 foreach ($changes as $key=>[$url,$active]) {
                     $row=$this->query('SELECT active FROM ps_subscriptions WHERE user_id=? AND url_hash=?',[$uid,$key])->fetch();
                     if ($row && (int)$row['active'] === $active) { continue; }
-                    if ($row) { $this->query('UPDATE ps_subscriptions SET active=?, changed_at=? WHERE user_id=? AND url_hash=?',[$active,time(),$uid,$key]); }
-                    else { $this->query('INSERT INTO ps_subscriptions(user_id,url_hash,url,active,changed_at) VALUES(?,?,?,?,?)',[$uid,$key,$url,$active,time()]); }
+                    $this->changed = true;
+                    if ($row) { $this->query('UPDATE ps_subscriptions SET active=?, changed_at=? WHERE user_id=? AND url_hash=?',[$active,$received,$uid,$key]); }
+                    else { $this->query('INSERT INTO ps_subscriptions(user_id,url_hash,url,active,changed_at) VALUES(?,?,?,?,?)',[$uid,$key,$url,$active,$received]); }
                 }
+                return $received;
             });
-            self::output(['timestamp'=>time(),'update_urls'=>[]]);
+            self::output(['timestamp'=>$received,'update_urls'=>[]]);
         }
         if ($method !== 'GET') { throw new HttpError(405,'Method not allowed.'); }
         $since=max(0,(int)($_GET['since'] ?? 0)-1);
-        $rows=$this->query('SELECT url,active FROM ps_subscriptions WHERE user_id=? AND changed_at>=? ORDER BY url_hash',[$uid,$since]);
-        $add=[]; $remove=[];
-        foreach ($rows as $row) { if ((int)$row['active']===1) { $add[]=$row['url']; } else { $remove[]=$row['url']; } }
-        self::output(['add'=>$add,'remove'=>$remove,'timestamp'=>time()]);
+        $snapshot=$this->transaction($uid,function() use($uid,$since) {
+            $timestamp=time();
+            $rows=$this->query('SELECT url,active FROM ps_subscriptions WHERE user_id=? AND changed_at>=? ORDER BY url_hash',[$uid,$since]);
+            $add=[]; $remove=[];
+            foreach ($rows as $row) { if ((int)$row['active']===1) { $add[]=$row['url']; } else { $remove[]=$row['url']; } }
+            return ['add'=>$add,'remove'=>$remove,'timestamp'=>$timestamp];
+        });
+        self::output($snapshot);
     }
     private function episodes(int $uid, string $method): never {
         if ($method === 'POST') {
@@ -301,27 +370,34 @@ final class Server {
                 $key=hash('sha256',$a['podcast']."\n".$a['episode']."\n".$type);
                 $actions[]=[$key,$epoch,json_encode($a,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)];
             }
-            $this->transaction($uid,function() use($uid,$actions) {
+            $received=$this->transaction($uid,function() use($uid,$actions) {
+                $received=time();
                 foreach ($actions as [$key,$epoch,$json]) {
                     $old=$this->query('SELECT played_at,action_json FROM ps_actions WHERE user_id=? AND action_key=?',[$uid,$key])->fetch();
                     if ($old && ((int)$old['played_at']>$epoch || $old['action_json']===$json)) { continue; }
-                    if ($old) { $this->query('UPDATE ps_actions SET played_at=?,received_at=?,action_json=? WHERE user_id=? AND action_key=?',[$epoch,time(),$json,$uid,$key]); }
-                    else { $this->query('INSERT INTO ps_actions(user_id,action_key,played_at,received_at,action_json) VALUES(?,?,?,?,?)',[$uid,$key,$epoch,time(),$json]); }
+                    $this->changed = true;
+                    if ($old) { $this->query('UPDATE ps_actions SET played_at=?,received_at=?,action_json=? WHERE user_id=? AND action_key=?',[$epoch,$received,$json,$uid,$key]); }
+                    else { $this->query('INSERT INTO ps_actions(user_id,action_key,played_at,received_at,action_json) VALUES(?,?,?,?,?)',[$uid,$key,$epoch,$received,$json]); }
                 }
+                return $received;
             });
-            self::output(['timestamp'=>time(),'update_urls'=>[]]);
+            self::output(['timestamp'=>$received,'update_urls'=>[]]);
         }
         if ($method!=='GET') { throw new HttpError(405,'Method not allowed.'); }
-        $since=max(0,(int)($_GET['since']??0)-1);
-        $rows=$this->query('SELECT action_json FROM ps_actions WHERE user_id=? AND received_at>=? ORDER BY played_at,action_key',[$uid,$since]);
-        $actions=[];
-        foreach ($rows as $row) {
-            $a=json_decode($row['action_json'],true,64,JSON_THROW_ON_ERROR);
-            if (isset($_GET['podcast']) && $a['podcast']!==$_GET['podcast']) { continue; }
-            if (isset($_GET['device']) && $a['device']!==$_GET['device']) { continue; }
-            $actions[]=$a;
-        }
-        self::output(['actions'=>$actions,'timestamp'=>time()]);
+        $result=$this->transaction($uid,function() use($uid) {
+            $snapshot=time();
+            $since=max(0,(int)($_GET['since']??0)-1);
+            $rows=$this->query('SELECT action_json FROM ps_actions WHERE user_id=? AND received_at>=? ORDER BY played_at,action_key',[$uid,$since]);
+            $actions=[];
+            foreach ($rows as $row) {
+                $a=json_decode($row['action_json'],true,64,JSON_THROW_ON_ERROR);
+                if (isset($_GET['podcast']) && $a['podcast']!==$_GET['podcast']) { continue; }
+                if (isset($_GET['device']) && $a['device']!==$_GET['device']) { continue; }
+                $actions[]=$a;
+            }
+            return ['actions'=>$actions,'timestamp'=>$snapshot];
+        });
+        self::output($result);
     }
     private function presence(int $uid, ?string $instance, string $method): never {
         if (($method!=='GET' || $instance!==null) && ($method!=='POST' || $instance===null)) { throw new HttpError(405,'Method not allowed.'); }
@@ -385,7 +461,7 @@ final class Server {
             if ($method!=='GET') { throw new HttpError(405,'Method not allowed.'); }
             require_once __DIR__.'/PodcastLibrary.php';
             try { $transport=PodcastLibrary::transport(); } catch (HttpError $e) { $transport='unavailable'; }
-            self::output(['service'=>'Von Podcast Sync','version'=>'1.1.10','api'=>'gpodder-2','queue_protocol'=>'vonqueue-v1','web_player'=>true,'presence_protocol'=>'vonpresence-v1',
+            self::output(['service'=>'Von Podcast Sync','version'=>'1.1.13','api'=>'gpodder-2','queue_protocol'=>'vonqueue-v1','inbox_protocol'=>'voninbox-v1','changes_protocol'=>'vonchanges-v1','web_player'=>true,'presence_protocol'=>'vonpresence-v1',
                 'feed_transport'=>$transport,'feed_parser'=>class_exists('DOMDocument')?'DOM':'unavailable']);
         }
         if ($path==='/api/2/session.json') {
@@ -408,12 +484,24 @@ final class Server {
             if ($m[2]==='logout') { $this->session(); $_SESSION=[]; $cookie=session_get_cookie_params(); unset($cookie['lifetime']); header_remove('Set-Cookie'); setcookie(session_name(),'',array_merge($cookie,['expires'=>time()-3600])); session_destroy(); }
             self::output((object)[]);
         }
-        if (!preg_match('#^/api/2/(devices|subscriptions|episodes|sync-devices|queue|library|discover|presence|account)/([^/]+?)(?:/([^/]+))?\.json$#D',$path,$m)) {
+        if (!preg_match('#^/api/2/(devices|subscriptions|episodes|sync-devices|queue|inbox|changes|library|discover|presence|account)/([^/]+?)(?:/([^/]+))?\.json$#D',$path,$m)) {
             throw new HttpError(404,'Endpoint not found.');
         }
         $user=$this->authenticate($m[2]); $uid=(int)$user['id']; $kind=$m[1]; $device=$m[3]??null;
         if ($kind==='account' && $device===null) { $this->changePassword($user,$method); }
+        if ($kind==='changes' && $device===null) {
+            if ($method!=='GET') { throw new HttpError(405,'Method not allowed.'); }
+            $revision=(int)$this->query('SELECT revision FROM ps_changes WHERE user_id=?',[$uid])->fetchColumn();
+            self::output(['protocol'=>'vonchanges-v1','revision'=>$revision]);
+        }
         if ($kind==='presence') { $this->presence($uid,$device,$method); }
+        if ($kind==='inbox' && $device===null) {
+            if ($method==='GET') { self::output($this->inboxState($uid)); }
+            if ($method==='POST') {
+                $body=$this->jsonBody();
+                self::output($this->transaction($uid,fn()=>$this->syncInbox($uid,$body)));
+            }
+        }
         if ($kind==='discover' && $device===null && $method==='GET') {
             $term=$_GET['q']??'';
             if (!is_string($term)) { throw new HttpError(400,'Invalid podcast search.'); }

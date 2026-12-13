@@ -219,3 +219,25 @@ In **AntennaPod Queue Sync**, choose the gpodder.net synchronization provider, e
 
 - Initial gpodder-compatible server, ordered queue sync, dashboard, and web player.
 - Publisher downloads through system curl when PHP HTTPS support is unavailable.
+
+### Website 1.1.11, AntennaPod 3.12.3-vonqueue.8, Kasts 26.12.0 release 11 — 2026-12-13
+
+New episodes now synchronize between Kasts and AntennaPod's Inbox through the shared server. Initial reconciliation merges existing New flags from both clients; it does not mark the whole unplayed archive as New. Subsequent New additions and dismissals propagate in both directions, with revisions preventing an older snapshot from resurrecting a dismissed episode. Played episodes and playback positions are preserved.
+
+Install this server update, upgrade Kasts using its updated Scratch recipe, and install AntennaPod Queue Sync 3.12.3-vonqueue.8 over the existing app. Open/sync Kasts, then synchronize the phone; sync Kasts once more to receive flags contributed by the phone. The supplied phone database backup is not imported or modified.
+
+Synchronization stays action-driven. Changes are uploaded after user actions, and another device receives them when opened, refreshed, or otherwise synchronized. An idle device does not poll.
+
+The installer adds the `ps_inbox` table without replacing existing accounts, subscriptions, queues, or episode actions. Original application files and README are backed up with a rollback script. The APK link in the website sidebar now points to `/downloads/AntennaPod-Queue-Sync-3.12.3-8.apk`.
+
+### Website 1.1.13, AntennaPod 3.12.3-vonqueue.9, Kasts 26.12.0 release 12 — 2026-12-13
+
+- Receive changes from other devices automatically: a small authenticated account revision check runs every five seconds while connected. Actual library synchronization runs when the revision changes; unchanged checks do not upload or replay the library.
+- Keep the website Inbox, queue, subscriptions and playback records current without pressing Refresh. Inbox supports artwork, details, search, newest/oldest sorting, playback, add-to-queue and dismiss controls.
+- Add an Android foreground connection service with visible connection/retry status, startup/reboot recovery, and a released-on-stop wake lock. Synchronization settings link to battery optimization controls for screen-off operation. This persistent connection uses additional battery; exempt AntennaPod Queue Sync from battery optimization and Samsung sleeping-app restrictions.
+- Upload newly discovered Inbox episodes after automatic feed refreshes. Kasts listens for newly fetched entries; Android compares Inbox membership before and after refresh.
+- Acknowledge only a successfully applied revision captured before synchronization. Changes received during synchronization remain pending. Failed attempts retry; no account shares another account's revision acknowledgement.
+- Add the ps_changes table without replacing accounts or library data. Repeated identical writes and rolled-back writes do not advance the revision. Subscription and playback cursors describe their database snapshot, preventing slow operations from skipping records.
+- Publish APK revision 9 in public/downloads and include its complete source, build instructions, original-signature APK and Kasts release-12 Scratch recipe with all nine patches.
+
+Install this server update, rebuild/install Kasts release 12 and fully restart it, and install APK revision 9 over the existing phone app. Open the phone app once and enable unrestricted background use through Settings > Synchronization > Keep receiving with the screen off. Connected running clients receive subsequent remote changes automatically. A powered-off, force-stopped, suspended or unreachable device cannot synchronize until it runs and reconnects. Sort/filter preferences and downloaded audio files remain local.
